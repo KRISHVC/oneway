@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Oneway Online Store</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; background: #f8fafc; }
+    h1 { color: #0f172a; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; margin-top: 24px; }
+    .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .price { font-size: 1.2rem; font-weight: 700; color: #16a34a; margin: 8px 0; }
+    button { background: #0f172a; color: white; border: none; padding: 10px 14px; border-radius: 6px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Oneway Store</h1>
+  <p id="status">Loading products...</p>
+  <div class="grid" id="product-grid"></div>
+
+  <script>
+    async function loadProducts() {
+      const statusEl = document.getElementById("status");
+      const gridEl = document.getElementById("product-grid");
+      try {
+        const res = await fetch("http://127.0.0.1:8000/products");
+        const data = await res.json();
+        statusEl.textContent = "";
+        gridEl.innerHTML = data.products.map(p => `
+          <div class="card">
+            <h3>${p.name}</h3>
+            <div class="price">₹${p.price}</div>
+            <p>In stock: ${p.stock}</p>
+            <button onclick="alert('Added ${p.name} to cart!')">Add to Cart</button>
+          </div>
+        `).join("");
+      } catch (err) {
+        statusEl.textContent = "Could not connect to backend. Make sure uvicorn is running.";
+      }
+    }
+    loadProducts();
+  </script>
+</body>
+</html>
