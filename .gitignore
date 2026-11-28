@@ -1,7 +1,4 @@
 ﻿__pycache__/
 *.pyc
-.venv/
-venv/
+*.db
 .env
-node_modules/
-dist/

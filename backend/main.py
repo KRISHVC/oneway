@@ -1,3 +1,6 @@
+import json
+import sqlite3
+from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -11,13 +14,49 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-PRODUCTS = [
-    {"id": 1, "name": "Classic Cotton Tee", "price": 499, "stock": 20},
-    {"id": 2, "name": "Everyday Backpack", "price": 1299, "stock": 12},
-    {"id": 3, "name": "Wireless Earbuds", "price": 1999, "stock": 8},
+DB_PATH = Path(__file__).resolve().parent / "oneway.db"
+
+SEED_PRODUCTS = [
+    (1, "Classic Cotton Tee", 499, 20),
+    (2, "Everyday Backpack", 1299, 12),
+    (3, "Wireless Earbuds", 1999, 8),
 ]
 
-ORDERS = []
+
+def get_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with get_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                price INTEGER NOT NULL,
+                stock INTEGER NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_name TEXT NOT NULL,
+                items_json TEXT NOT NULL,
+                total INTEGER NOT NULL
+            )
+        """)
+        count = conn.execute("SELECT COUNT(*) AS cnt FROM products").fetchone()["cnt"]
+        if count == 0:
+            conn.executemany(
+                "INSERT INTO products (id, name, price, stock) VALUES (?, ?, ?, ?)",
+                SEED_PRODUCTS,
+            )
+        conn.commit()
+
+
+init_db()
 
 
 class OrderItem(BaseModel):
@@ -37,7 +76,11 @@ def health_check():
 
 @app.get("/products")
 def get_products():
-    return {"products": PRODUCTS}
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, name, price, stock FROM products ORDER BY id"
+        ).fetchall()
+    return {"products": [dict(row) for row in rows]}
 
 
 @app.post("/orders")
@@ -47,31 +90,46 @@ def create_order(order: OrderRequest):
     if not order.items:
         raise HTTPException(status_code=400, detail="Cart is empty")
 
-    total = 0
-    line_items = []
+    with get_conn() as conn:
+        total = 0
+        line_items = []
 
-    for item in order.items:
-        product = next((p for p in PRODUCTS if p["id"] == item.product_id), None)
-        if not product:
-            raise HTTPException(status_code=404, detail=f"Product {item.product_id} not found")
-        if item.quantity <= 0 or product["stock"] < item.quantity:
-            raise HTTPException(status_code=400, detail=f"Insufficient stock for {product['name']}")
+        for item in order.items:
+            row = conn.execute(
+                "SELECT id, name, price, stock FROM products WHERE id = ?",
+                (item.product_id,),
+            ).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail=f"Product {item.product_id} not found")
+            if item.quantity <= 0 or row["stock"] < item.quantity:
+                raise HTTPException(status_code=400, detail=f"Insufficient stock for {row['name']}")
 
-        product["stock"] -= item.quantity
-        subtotal = product["price"] * item.quantity
-        total += subtotal
-        line_items.append({
-            "product_id": product["id"],
-            "name": product["name"],
-            "quantity": item.quantity,
-            "subtotal": subtotal,
-        })
+            new_stock = row["stock"] - item.quantity
+            conn.execute(
+                "UPDATE products SET stock = ? WHERE id = ?",
+                (new_stock, row["id"]),
+            )
+            subtotal = row["price"] * item.quantity
+            total += subtotal
+            line_items.append({
+                "product_id": row["id"],
+                "name": row["name"],
+                "quantity": item.quantity,
+                "subtotal": subtotal,
+            })
 
-    saved_order = {
-        "id": len(ORDERS) + 1,
-        "customer_name": order.customer_name.strip(),
-        "items": line_items,
-        "total": total,
+        cursor = conn.execute(
+            "INSERT INTO orders (customer_name, items_json, total) VALUES (?, ?, ?)",
+            (order.customer_name.strip(), json.dumps(line_items), total),
+        )
+        conn.commit()
+        order_id = cursor.lastrowid
+
+    return {
+        "order": {
+            "id": order_id,
+            "customer_name": order.customer_name.strip(),
+            "items": line_items,
+            "total": total,
+        }
     }
-    ORDERS.append(saved_order)
-    return {"order": saved_order}
